@@ -5,22 +5,6 @@ import (
 	"testing"
 )
 
-func Test_foo(t *testing.T) {
-	tests := []struct {
-		name string
-		want int
-	}{
-		{", ", 2},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := foo(); got != tt.want {
-				t.Errorf("foo() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func Test_encodeDnsHeader(t *testing.T) {
 	tests := []struct {
 		name string
@@ -50,7 +34,33 @@ func Test_encodeDnsHeader(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := encodeDnsHeader(tt.h); !reflect.DeepEqual(got, tt.want) {
+			if got := encodeDnsHeader(tt.h, nil); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("encodeDnsHeader() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func Test_encodeDnsQuestion(t *testing.T) {
+	tests := []struct {
+		name string
+		h    DnsQuestion
+		want []byte
+	}{
+		{"DnsQuestion #1", DnsQuestion{
+			Name:  []string{"google", "com"},
+			Type:  1,
+			Class: 1,
+		}, []byte{
+			0x06, 'g', 'o', 'o', 'g', 'l', 'e', // Label
+			0x03, 'c', 'o', 'm', // Label
+			0x00,       // Null term
+			0, 1, 0, 1, // Type, Class
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := encodeDnsQuestion(tt.h, nil); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("encodeDnsHeader() = %v, want %v", got, tt.want)
 			}
 		})

@@ -9,6 +9,11 @@ func foo() int {
 	return 2
 }
 
+type DnsMessage struct {
+	Header   DnsHeader
+	Question DnsQuestion
+}
+
 type DnsHeader struct {
 	ID      uint16
 	QR      bool
@@ -25,6 +30,12 @@ type DnsHeader struct {
 	ARCount uint16
 }
 
+type DnsQuestion struct {
+	Name  []string
+	Type  uint16
+	Class uint16
+}
+
 // e38: test gap: nothing pins the flag bit positions. The tester (this stage)
 // and your black-box cases only ever set QR, so a wrong shift on Opcode, RD or
 // RCode passes today. experiment() is halfway to a unit test: set each field
@@ -35,7 +46,7 @@ func experiment() {
 		ID: 65, QR: false, Opcode: 3, AA: true, TC: false, RD: true,
 		RCode: 4,
 	}
-	pkt := encodeDnsHeader(h)
+	pkt := encodeDnsHeader(h, nil)
 	fmt.Printf("%08b", pkt)
 }
 
@@ -54,8 +65,15 @@ const (
 	RCodeWidth  = 0b1111
 )
 
-func encodeDnsHeader(h DnsHeader) []byte {
-	rv := binary.BigEndian.AppendUint16(nil, h.ID)
+func encodeDnsMessage(m DnsMessage) []byte {
+	var buf []byte
+	buf = encodeDnsHeader(m.Header, buf)
+	buf = encodeDnsQuestion(m.Question, buf)
+	return buf
+}
+
+func encodeDnsHeader(h DnsHeader, buf []byte) []byte {
+	buf = binary.BigEndian.AppendUint16(buf, h.ID)
 
 	var b byte
 	b |= boolToUint8(h.QR) << QRShift
@@ -63,20 +81,33 @@ func encodeDnsHeader(h DnsHeader) []byte {
 	b |= boolToUint8(h.AA) << 2
 	b |= boolToUint8(h.TC) << 1
 	b |= boolToUint8(h.RD) << 0
-	rv = append(rv, b)
+	buf = append(buf, b)
 
 	b = 0
 	b |= boolToUint8(h.RA) << 7
 	b |= (h.Z & 0b111) << 4
 	b |= (h.RCode & 0b1111) << 0
-	rv = append(rv, b)
+	buf = append(buf, b)
 
-	rv = binary.BigEndian.AppendUint16(rv, h.QDCount)
-	rv = binary.BigEndian.AppendUint16(rv, h.ANCount)
-	rv = binary.BigEndian.AppendUint16(rv, h.NSCount)
-	rv = binary.BigEndian.AppendUint16(rv, h.ARCount)
+	buf = binary.BigEndian.AppendUint16(buf, h.QDCount)
+	buf = binary.BigEndian.AppendUint16(buf, h.ANCount)
+	buf = binary.BigEndian.AppendUint16(buf, h.NSCount)
+	buf = binary.BigEndian.AppendUint16(buf, h.ARCount)
 
-	return rv
+	return buf
+}
+
+func encodeDnsQuestion(q DnsQuestion, buf []byte) []byte {
+	for _, label := range q.Name {
+		buf = append(buf, uint8(len(label)))
+		buf = append(buf, []byte(label)...)
+	}
+	if len(q.Name) > 0 {
+		buf = append(buf, 0x00)
+	}
+	buf = binary.BigEndian.AppendUint16(buf, q.Type)
+	buf = binary.BigEndian.AppendUint16(buf, q.Class)
+	return buf
 }
 
 func boolToUint8(b bool) uint8 {
