@@ -5,12 +5,11 @@ import (
 	"net"
 )
 
-// Ensures gofmt doesn't remove the "net" import in stage 1 (feel free to remove this!)
-var _ = net.ListenUDP
-
 func main() {
-	// You can use print statements as follows for debugging, they'll be visible when running tests.
-	fmt.Println("Logs from your program will appear here!")
+
+	// Note: this is just temporary logic so i can inspect what's going on
+	//experiment()
+	//return
 
 	udpAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:2053")
 	if err != nil {
@@ -34,11 +33,13 @@ func main() {
 			break
 		}
 
-		receivedData := string(buf[:size])
-		fmt.Printf("Received %d bytes from %s: %s\n", size, source, receivedData)
+		//receivedData := string(buf[:size])
+		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
 
 		// Create an empty response
-		response := []byte{}
+		var response []byte
+		header := DnsHeader{ID: 1234, QR: true}
+		response = encodeDnsHeader(header)
 
 		_, err = udpConn.WriteToUDP(response, source)
 		if err != nil {
