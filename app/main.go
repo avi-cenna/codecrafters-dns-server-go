@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net"
 )
 
@@ -22,7 +23,12 @@ func main() {
 		fmt.Println("Failed to bind to address:", err)
 		return
 	}
-	defer udpConn.Close()
+	defer func() {
+		err := udpConn.Close()
+		if err != nil {
+			log.Fatalln("Failed to close UDP connection:", err)
+		}
+	}()
 
 	buf := make([]byte, 512)
 
@@ -33,18 +39,25 @@ func main() {
 			break
 		}
 
-		//receivedData := string(buf[:size])
+		requestMsg, err := decodeDnsHeader(buf)
+		if err != nil {
+			fmt.Println("Error parsing request:", err)
+			break
+		}
 		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
+		fmt.Printf("Received header with id=%d\n", requestMsg.ID)
 
 		question := DnsQuestion{
 			Name:  []string{"codecrafters", "io"},
 			Type:  1,
 			Class: 1,
 		}
-		msg := DnsMessage{
+		respMsg := DnsMessage{
 			Header: DnsHeader{
-				ID:      1234,
+				ID:      requestMsg.ID,
 				QR:      true,
+				Opcode:  requestMsg.Opcode,
+				RD:      requestMsg.RD,
 				QDCount: 1,
 				ANCount: 1,
 			},
@@ -56,7 +69,10 @@ func main() {
 				RData:    []byte{0x08, 0x08, 0x08, 0x08},
 			}},
 		}
-		response := encodeDnsMessage(msg)
+		if  requestMsg.Opcode != 0 {
+			respMsg.Header.RCode = 4
+		}
+		response := encodeDnsMessage(respMsg)
 
 		_, err = udpConn.WriteToUDP(response, source)
 		if err != nil {

@@ -5,16 +5,30 @@ import (
 	"fmt"
 )
 
-func foo() int {
-	return 2
-}
-
 type DnsMessage struct {
 	Header    DnsHeader
 	Questions []DnsQuestion
 	Answers   []DnsAnswer
 }
 
+// DnsHeader represent the header of a DNS packet. It contains
+// 12 bytes and has the following structure per RFC 1035:
+//
+//	                                1  1  1  1  1  1
+//	  0  1  2  3  4  5  6  7  8  9  0  1  2  3  4  5
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|                      ID                       |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|QR|   Opcode  |AA|TC|RD|RA|   Z    |   RCODE   |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|                    QDCOUNT                    |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|                    ANCOUNT                    |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|                    NSCOUNT                    |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
+//	|                    ARCOUNT                    |
+//	+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+--+
 type DnsHeader struct {
 	ID      uint16
 	QR      bool
@@ -47,20 +61,6 @@ type DnsAnswer struct {
 	RData    []byte
 }
 
-// e38: test gap: nothing pins the flag bit positions. The tester (this stage)
-// and your black-box cases only ever set QR, so a wrong shift on Opcode, RD or
-// RCode passes today. experiment() is halfway to a unit test: set each field
-// to a distinctive value and assert the bytes you derive by hand from the
-// RFC 1035 4.1.1 diagram, not from this function's output.
-func experiment() {
-	h := DnsHeader{
-		ID: 65, QR: false, Opcode: 3, AA: true, TC: false, RD: true,
-		RCode: 4,
-	}
-	pkt := encodeDnsHeader(h, nil)
-	fmt.Printf("%08b", pkt)
-}
-
 // Define shifts and widths for header fields which are smaller than one byte
 const (
 	QRShift     = 7
@@ -88,21 +88,39 @@ func encodeDnsMessage(m DnsMessage) []byte {
 	return buf
 }
 
+const (
+	qrBit uint8 = 1 << 7
+	aaBit uint8 = 1 << 2
+	tcBit uint8 = 1 << 1
+	rdBit uint8 = 1 << 0
+	raBit uint8 = 1 << 7
+)
+
 func encodeDnsHeader(h DnsHeader, buf []byte) []byte {
 	buf = binary.BigEndian.AppendUint16(buf, h.ID)
 
 	var b byte
-	b |= boolToUint8(h.QR) << QRShift
+	if h.QR {
+		b |= qrBit
+	}
 	b |= (h.Opcode & OpcodeWidth) << OpcodeShift
-	b |= boolToUint8(h.AA) << 2
-	b |= boolToUint8(h.TC) << 1
-	b |= boolToUint8(h.RD) << 0
+	if h.AA {
+		b |= aaBit
+	}
+	if h.TC {
+		b |= tcBit
+	}
+	if h.RD {
+		b |= rdBit
+	}
 	buf = append(buf, b)
 
 	b = 0
-	b |= boolToUint8(h.RA) << 7
-	b |= (h.Z & 0b111) << 4
-	b |= (h.RCode & 0b1111) << 0
+	if h.RA {
+		b |= raBit
+	}
+	b |= (h.Z & ZWidth) << ZShift
+	b |= (h.RCode & RCodeWidth) << RCodeShift
 	buf = append(buf, b)
 
 	buf = binary.BigEndian.AppendUint16(buf, h.QDCount)
@@ -134,9 +152,35 @@ func encodeDnsAnswer(ans DnsAnswer, buf []byte) []byte {
 	return buf
 }
 
-func boolToUint8(b bool) uint8 {
-	if b {
-		return 1
+func decodeDnsHeader(buf []byte) (DnsHeader, error) {
+	if len(buf) < 12 {
+		return DnsHeader{}, fmt.Errorf("expected header to contain at least 12 bytes")
 	}
-	return 0
+	hdr := DnsHeader{}
+
+	hdr.ID = binary.BigEndian.Uint16(buf)
+
+	var b byte
+	b = buf[2]
+	hdr.QR = b&qrBit != 0
+	hdr.Opcode = (b >> OpcodeShift) & OpcodeWidth
+	hdr.AA = b&aaBit != 0
+	hdr.TC = b&tcBit != 0
+	hdr.RD = b&rdBit != 0
+
+	b = buf[3]
+	hdr.RA = b&raBit != 0
+	hdr.Z = (b >> ZShift) & ZWidth
+	hdr.RCode = (b >> RCodeShift) & RCodeWidth
+
+	buf = buf[4:]
+	hdr.QDCount = binary.BigEndian.Uint16(buf)
+	buf = buf[2:]
+	hdr.ANCount = binary.BigEndian.Uint16(buf)
+	buf = buf[2:]
+	hdr.NSCount = binary.BigEndian.Uint16(buf)
+	buf = buf[2:]
+	hdr.ARCount = binary.BigEndian.Uint16(buf)
+
+	return hdr, nil
 }

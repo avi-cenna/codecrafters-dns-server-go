@@ -10,16 +10,13 @@ update:
     go get -u
     go mod tidy -v
 
-#!/usr/bin/env just --justfile
-
 check:
-    cargo fmt
-    cargo check
-    cargo test
+    go test ./app
+    golangci-lint run
 
 lint:
-    cargo fmt
-    cargo clippy
+    go fmt ./app
+    golangci-lint run
 
 test-codecrafters:
     codecrafters test

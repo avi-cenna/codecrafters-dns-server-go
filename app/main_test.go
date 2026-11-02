@@ -12,7 +12,17 @@ import (
 	"time"
 )
 
+// TODO: n2 something got messsed up where a server stray was left running. why? need
+// to make sure this doesn't happen again
 func TestMain(m *testing.M) {
+	// Fail fast if something (e.g. a `just run` server) already holds 2053.
+	// Otherwise our server can't bind and every case talks to the stale one.
+	probe, err := net.ListenPacket("udp", "127.0.0.1:2053")
+	if err != nil {
+		log.Fatalf("port 2053 is busy, is another server running? %s", err)
+	}
+	probe.Close()
+
 	tempDir, err := os.MkdirTemp("", "dns")
 	if err != nil {
 		log.Fatalf("Temp dir: %s", err)
@@ -24,10 +34,6 @@ func TestMain(m *testing.M) {
 		log.Fatalf("go build failed: %s\n%s", err, out)
 	}
 
-	// e38: if a `just run` server already holds 2053, this one fails to bind,
-	// prints an error and exits 0 (checked), and every case silently talks to
-	// the stale process instead. How could TestMain notice its own server died?
-	// Look at what exit code main uses on failure, and at server.Wait.
 	server := exec.Command(bin)
 	server.Stdout = os.Stdout
 	server.Stderr = os.Stderr
@@ -48,26 +54,42 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func TestServer(t *testing.T) {
-	cases := []struct {
-		name    string
-		request []byte
-		want    []byte
-	}{
-		// e38: these still expect an empty reply (the stage 1 behaviour). The
-		// current stage spells out the exact header the server must send back,
-		// so that's a case you can write straight from the spec. Nothing in here
-		// checks the new stage yet.
-		{"foo", []byte{0x00, 0x01}, []byte{}},
-		{"fizzbuzz", []byte{0x00, 0x02}, []byte{}},
+func TestSmoke(t *testing.T) {
+	req := []byte{
+		0x03, 0xA1, // ID
+		0b0_0000_0_0_0,         // QR, Opcode, AA, TC, RD
+		0b0_000_0000,           // RA, Z, RCode
+		0, 1, 0, 0, 0, 0, 0, 0, // QDCount, ANCount, NSCount, ARCount
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := exchange(t, tc.request)
-			if !bytes.Equal(got, tc.want) {
-				t.Errorf("\ngot  % x\nwant % x", got, tc.want)
-			}
-		})
+	wantHdr := []byte{
+		0x03, 0xA1, // ID
+		0b1_0000_0_0_0,         // QR, Opcode, AA, TC, RD
+		0b0_000_0000,           // RA, Z, RCode
+		0, 1, 0, 1, 0, 0, 0, 0, // QDCount, ANCount, NSCount, ARCount
+	}
+	//[]byte{
+	//Question
+	//12, 'c', 'o', 'd', 'e', 'c', 'r', 'a', 'f', 't', 'e', 'r', 's', // Label
+	//2, 'i', 'o', // Label
+	//0x00,       // Null term
+	//0, 1, 0, 1, // Type, Class
+	//Answer
+	//12, 'c', 'o', 'd', 'e', 'c', 'r', 'a', 'f', 't', 'e', 'r', 's', // Label
+	//2, 'i', 'o', // Label
+	//0x00,       // Null term
+	//0, 1, 0, 1, // Type, Class
+	//0, 0, 0, 60, 0, 4, // TTL, RDLength
+	//0x08, 0x08, 0x08, 0x08, // RData
+	//},
+	//},
+	//}
+	got := exchange(t, req)
+	gotHdr := got[:12]
+	if !bytes.Equal(gotHdr, wantHdr) {
+		t.Errorf("\ngot  % x\nwant % x", gotHdr, wantHdr)
+	}
+	if len(got) <= 12 {
+		t.Error("expected more than 12 bytes in response", got, wantHdr)
 	}
 }
 
