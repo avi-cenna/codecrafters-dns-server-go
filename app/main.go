@@ -36,22 +36,26 @@ func main() {
 		//receivedData := string(buf[:size])
 		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
 
+		question := DnsQuestion{
+			Name:  []string{"codecrafters", "io"},
+			Type:  1,
+			Class: 1,
+		}
 		msg := DnsMessage{
 			Header: DnsHeader{
 				ID:      1234,
 				QR:      true,
 				QDCount: 1,
+				ANCount: 1,
 			},
-			Question: DnsQuestion{
-				Name:  []string{"codecrafters", "io"},
-				Type:  1,
-				Class: 1,
-			},
+			Questions: []DnsQuestion{question},
+			Answers: []DnsAnswer{{
+				Question: question,
+				TTL:      60,
+				RDLength: 4,
+				RData:    []byte{0x08, 0x08, 0x08, 0x08},
+			}},
 		}
-		// Field	Expected value
-		//Name	\x0ccodecrafters\x02io followed by a null byte (that's codecrafters.io encoded as a label sequence)
-		//Type	1 encoded as a 2-byte big-endian int (corresponding to the "A" record type)
-		//Class	1 encoded as a 2-byte big-endian int (corresponding to the "IN" record class)
 		response := encodeDnsMessage(msg)
 
 		_, err = udpConn.WriteToUDP(response, source)

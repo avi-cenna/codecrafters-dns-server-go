@@ -10,8 +10,9 @@ func foo() int {
 }
 
 type DnsMessage struct {
-	Header   DnsHeader
-	Question DnsQuestion
+	Header    DnsHeader
+	Questions []DnsQuestion
+	Answers   []DnsAnswer
 }
 
 type DnsHeader struct {
@@ -34,6 +35,16 @@ type DnsQuestion struct {
 	Name  []string
 	Type  uint16
 	Class uint16
+}
+
+type DnsAnswer struct {
+	Question DnsQuestion
+	//Name     []string
+	//Type     uint16
+	//Class    uint16
+	TTL      uint32
+	RDLength uint16
+	RData    []byte
 }
 
 // e38: test gap: nothing pins the flag bit positions. The tester (this stage)
@@ -68,7 +79,12 @@ const (
 func encodeDnsMessage(m DnsMessage) []byte {
 	var buf []byte
 	buf = encodeDnsHeader(m.Header, buf)
-	buf = encodeDnsQuestion(m.Question, buf)
+	for _, q := range m.Questions {
+		buf = encodeDnsQuestion(q, buf)
+	}
+	for _, ans := range m.Answers {
+		buf = encodeDnsAnswer(ans, buf)
+	}
 	return buf
 }
 
@@ -107,6 +123,14 @@ func encodeDnsQuestion(q DnsQuestion, buf []byte) []byte {
 	}
 	buf = binary.BigEndian.AppendUint16(buf, q.Type)
 	buf = binary.BigEndian.AppendUint16(buf, q.Class)
+	return buf
+}
+
+func encodeDnsAnswer(ans DnsAnswer, buf []byte) []byte {
+	buf = encodeDnsQuestion(ans.Question, buf)
+	buf = binary.BigEndian.AppendUint32(buf, ans.TTL)
+	buf = binary.BigEndian.AppendUint16(buf, ans.RDLength)
+	buf = append(buf, ans.RData...)
 	return buf
 }
 
