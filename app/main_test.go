@@ -1,9 +1,10 @@
+//go:build blackbox
+
 package main_test
 
 import (
 	"bytes"
 	"errors"
-	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -12,49 +13,47 @@ import (
 	"time"
 )
 
-// TODO: n2 something got messsed up where a server stray was left running. why? need
-// to make sure this doesn't happen again
-func TestMain(m *testing.M) {
+// startServer builds and launches the server for the duration of one test.
+// The kill lives in t.Cleanup because cleanups run even when the test panics,
+// unlike code after m.Run() in TestMain, which a panic skips (orphaning the
+// server on port 2053).
+func startServer(t *testing.T) {
+	t.Helper()
 	// Fail fast if something (e.g. a `just run` server) already holds 2053.
 	// Otherwise our server can't bind and every case talks to the stale one.
 	probe, err := net.ListenPacket("udp", "127.0.0.1:2053")
 	if err != nil {
-		log.Fatalf("port 2053 is busy, is another server running? %s", err)
+		t.Fatalf("port 2053 is busy, is another server running? %s", err)
 	}
-	probe.Close()
+	if err := probe.Close(); err != nil {
+		t.Fatalf("Failed to close port probe: %s", err)
+	}
 
-	tempDir, err := os.MkdirTemp("", "dns")
+	// t.TempDir is removed by its own cleanup, which runs after ours (LIFO).
+	bin := t.TempDir() + "/dns-server"
+	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
 	if err != nil {
-		log.Fatalf("Temp dir: %s", err)
-	}
-	bin := tempDir + "/dns-server"
-	buildCmd := exec.Command("go", "build", "-o", bin, ".")
-	out, err := buildCmd.CombinedOutput()
-	if err != nil {
-		log.Fatalf("go build failed: %s\n%s", err, out)
+		t.Fatalf("go build failed: %s\n%s", err, out)
 	}
 
 	server := exec.Command(bin)
 	server.Stdout = os.Stdout
 	server.Stderr = os.Stderr
-	err = server.Start()
-	if err != nil {
-		log.Fatalf("Server failed to start: %s", err)
+	if err := server.Start(); err != nil {
+		t.Fatalf("Server failed to start: %s", err)
 	}
-	code := m.Run()
-	err = server.Process.Kill()
-	if err != nil {
-		log.Fatalf("Failed to kill server process: %s", err)
-	}
-	// Wait reaps the killed process. Its error is always "signal: killed" here,
-	// so ignore it.
-	_ = server.Wait()
-
-	os.RemoveAll(tempDir)
-	os.Exit(code)
+	t.Cleanup(func() {
+		if err := server.Process.Kill(); err != nil {
+			t.Errorf("Failed to kill server process: %s", err)
+		}
+		// Wait reaps the killed process. Its error is always "signal: killed"
+		// here, so ignore it.
+		_ = server.Wait()
+	})
 }
 
 func TestSmoke(t *testing.T) {
+	startServer(t)
 	req := []byte{
 		0x03, 0xA1, // ID
 		0b0_0000_0_0_0,         // QR, Opcode, AA, TC, RD
@@ -99,10 +98,22 @@ func exchange(t *testing.T, request []byte) []byte {
 	if err != nil {
 		t.Fatalf("Error connecting to server: %v", err)
 	}
-	defer conn.Close()
+	// A UDP close has nothing useful to report, so its error is ignored.
+	defer func() { _ = conn.Close() }()
 	for range 20 {
-		conn.Write(request)
-		conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		// While the server is still starting, the kernel answers with ICMP
+		// "port unreachable", which surfaces as ECONNREFUSED on the next
+		// Write or Read. Retry on it either way.
+		_, err := conn.Write(request)
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			continue
+		} else if err != nil {
+			t.Fatalf("Error writing to server: %v", err)
+		}
+		err = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+		if err != nil {
+			t.Fatalf("Error setting read deadline: %v", err)
+		}
 		buf := make([]byte, 512)
 		n, err := conn.Read(buf)
 		if err == nil {

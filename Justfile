@@ -4,7 +4,7 @@ run:
     go run ./app
 
 blackbox-test:
-    go test -v -count=1 ./app
+    go test -v -count=1 -tags blackbox ./app
 
 update:
     go get -u
@@ -12,11 +12,11 @@ update:
 
 check:
     go test ./app
-    golangci-lint run
+    golangci-lint run --build-tags blackbox
 
 lint:
     go fmt ./app
-    golangci-lint run
+    golangci-lint run --build-tags blackbox
 
 test-codecrafters:
     codecrafters test

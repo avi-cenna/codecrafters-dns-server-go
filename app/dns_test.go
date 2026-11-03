@@ -147,3 +147,49 @@ func Test_decodeDnsHeader(t *testing.T) {
 		})
 	}
 }
+
+func Test_decodeDnsQuestion(t *testing.T) {
+	tests := []struct {
+		name    string
+		buf     []byte
+		want    DnsQuestion
+		wantErr bool
+	}{
+		{
+			"DNS Question #1",
+			[]byte{
+				0x03, 'f', 'o', 'o', // Label
+				0x02, 'i', 'o', // Label
+				0x00,       // Null term
+				0, 1, 0, 1, // Type, Class
+			},
+			DnsQuestion{
+				Name:  []string{"foo", "io"},
+				Type:  1,
+				Class: 1,
+			},
+			false,
+		},
+		{
+			"DNS Question #2 - malformed",
+			[]byte{
+				0x03, 'f', 'o', 'o', // Label
+				0x02, 'i', 'o', // Label
+			},
+			DnsQuestion{},
+			true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := decodeDnsQuestion(tt.buf)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("decodeDnsQuestion() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("decodeDnsQuestion() got = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

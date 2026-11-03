@@ -152,6 +152,29 @@ func encodeDnsAnswer(ans DnsAnswer, buf []byte) []byte {
 	return buf
 }
 
+// TODO: n1 clean this up
+const headerLen = 12
+
+func decodeDnsQuery(buf []byte) (DnsMessage, error) {
+	cur := 0
+	msg := DnsMessage{}
+	hdr, err := decodeDnsHeader(buf)
+	if err != nil {
+		return DnsMessage{}, err
+	}
+	msg.Header = hdr
+	cur += headerLen
+
+	// todo(me) this need to loop, and decodeDnsQ needs to return bytes read
+	q, err := decodeDnsQuestion(buf[cur:])
+	if err != nil {
+		return DnsMessage{}, err
+	}
+	msg.Questions = []DnsQuestion{q}
+
+	return msg, nil
+}
+
 func decodeDnsHeader(buf []byte) (DnsHeader, error) {
 	if len(buf) < 12 {
 		return DnsHeader{}, fmt.Errorf("expected header to contain at least 12 bytes")
@@ -183,4 +206,36 @@ func decodeDnsHeader(buf []byte) (DnsHeader, error) {
 	hdr.ARCount = binary.BigEndian.Uint16(buf)
 
 	return hdr, nil
+}
+
+func decodeDnsQuestion(buf []byte) (DnsQuestion, error) {
+	cur := 0
+	q := DnsQuestion{}
+
+	for {
+		if cur >= len(buf) {
+			return DnsQuestion{}, fmt.Errorf("malformed DNS question: unterminated name")
+		}
+		if buf[cur] == 0x00 {
+			cur++
+			break
+		}
+		n := int(buf[cur])
+		cur++
+		if cur+n > len(buf) {
+			return DnsQuestion{}, fmt.Errorf("malformed DNS question: label overruns buffer")
+		}
+		label := string(buf[cur : cur+n])
+		q.Name = append(q.Name, label)
+		cur += n
+	}
+
+	if len(buf[cur:]) < 4 {
+		return DnsQuestion{}, fmt.Errorf("malformed DNS question: missing Type/Class")
+	}
+	q.Type = binary.BigEndian.Uint16(buf[cur:])
+	cur += 2
+	q.Class = binary.BigEndian.Uint16(buf[cur:])
+
+	return q, nil
 }

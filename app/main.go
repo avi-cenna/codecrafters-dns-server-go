@@ -39,25 +39,22 @@ func main() {
 			break
 		}
 
-		requestMsg, err := decodeDnsHeader(buf)
+		requestMsg, err := decodeDnsQuery(buf[:size])
 		if err != nil {
 			fmt.Println("Error parsing request:", err)
 			break
 		}
 		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
-		fmt.Printf("Received header with id=%d\n", requestMsg.ID)
+		fmt.Printf("Received header with id=%d\n", requestMsg.Header.ID)
 
-		question := DnsQuestion{
-			Name:  []string{"codecrafters", "io"},
-			Type:  1,
-			Class: 1,
-		}
+		// todo(me) clean this up
+		question := requestMsg.Questions[0]
 		respMsg := DnsMessage{
 			Header: DnsHeader{
-				ID:      requestMsg.ID,
+				ID:      requestMsg.Header.ID,
 				QR:      true,
-				Opcode:  requestMsg.Opcode,
-				RD:      requestMsg.RD,
+				Opcode:  requestMsg.Header.Opcode,
+				RD:      requestMsg.Header.RD,
 				QDCount: 1,
 				ANCount: 1,
 			},
@@ -69,7 +66,7 @@ func main() {
 				RData:    []byte{0x08, 0x08, 0x08, 0x08},
 			}},
 		}
-		if  requestMsg.Opcode != 0 {
+		if requestMsg.Header.Opcode != 0 {
 			respMsg.Header.RCode = 4
 		}
 		response := encodeDnsMessage(respMsg)
