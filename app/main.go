@@ -39,41 +39,54 @@ func main() {
 			break
 		}
 
-		requestMsg, err := decodeDnsQuery(buf[:size])
+		requestMsg, err := DecodeDnsMessage(buf[:size])
 		if err != nil {
 			fmt.Println("Error parsing request:", err)
-			break
+			continue
 		}
 		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
 		fmt.Printf("Received header with id=%d\n", requestMsg.Header.ID)
 
-		// todo(me) clean this up
-		question := requestMsg.Questions[0]
-		respMsg := DnsMessage{
-			Header: DnsHeader{
-				ID:      requestMsg.Header.ID,
-				QR:      true,
-				Opcode:  requestMsg.Header.Opcode,
-				RD:      requestMsg.Header.RD,
-				QDCount: 1,
-				ANCount: 1,
-			},
-			Questions: []DnsQuestion{question},
-			Answers: []DnsAnswer{{
-				Question: question,
-				TTL:      60,
-				RDLength: 4,
-				RData:    []byte{0x08, 0x08, 0x08, 0x08},
-			}},
+		if len(requestMsg.Questions) == 0 {
+			fmt.Println("Received empty question list, skipping.")
+			continue
 		}
-		if requestMsg.Header.Opcode != 0 {
-			respMsg.Header.RCode = 4
-		}
-		response := encodeDnsMessage(respMsg)
+		response := buildResponse(requestMsg)
 
 		_, err = udpConn.WriteToUDP(response, source)
 		if err != nil {
 			fmt.Println("Failed to send response:", err)
 		}
 	}
+}
+
+func buildResponse(req DnsMessage) []byte {
+	var answers []DnsAnswer
+	questions := req.Questions
+	for _, q := range questions {
+		ans := DnsAnswer{
+			Question: q,
+			TTL:      60,
+			RDLength: 4,
+			RData:    []byte{0x08, 0x08, 0x08, 0x08},
+		}
+		answers = append(answers, ans)
+	}
+	respMsg := DnsMessage{
+		Header: DnsHeader{
+			ID:      req.Header.ID,
+			QR:      true,
+			Opcode:  req.Header.Opcode,
+			RD:      req.Header.RD,
+			QDCount: uint16(len(questions)),
+			ANCount: uint16(len(answers)),
+		},
+		Questions: questions,
+		Answers:   answers,
+	}
+	if req.Header.Opcode != 0 {
+		respMsg.Header.RCode = 4
+	}
+
+	return EncodeDnsMessage(respMsg)
 }

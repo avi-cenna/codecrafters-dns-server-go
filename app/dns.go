@@ -11,7 +11,7 @@ type DnsMessage struct {
 	Answers   []DnsAnswer
 }
 
-// DnsHeader represent the header of a DNS packet. It contains
+// DnsHeader represents the header of a DNS packet. It contains
 // 12 bytes and has the following structure per RFC 1035:
 //
 //	                                1  1  1  1  1  1
@@ -53,31 +53,43 @@ type DnsQuestion struct {
 
 type DnsAnswer struct {
 	Question DnsQuestion
-	//Name     []string
-	//Type     uint16
-	//Class    uint16
 	TTL      uint32
+	// e38: the encoder ignores RDLength (it uses len(RData)). Remove the field
+	// and anything that still sets it (main.go).
 	RDLength uint16
 	RData    []byte
 }
 
+// e38: this comment only mentions shifts and widths; cover bit flags and masks.
+// e38: the *Width consts below are masks, not widths. Rename them to opcodeMask,
+// zMask and rCodeMask, along with their uses.
+// e38: headerLen below is unused; delete it.
 // Define shifts and widths for header fields which are smaller than one byte
 const (
-	QRShift     = 7
-	OpcodeShift = 3
-	OpcodeWidth = 0b1111
-	AAShift     = 2
-	TCShift     = 1
-	RDShift     = 0
-	RAShift     = 7
-	ZShift      = 4
-	ZWidth      = 0b111
-	RCodeShift  = 0
-	RCodeWidth  = 0b1111
+	qrBit       uint8 = 1 << 7
+	aaBit       uint8 = 1 << 2
+	tcBit       uint8 = 1 << 1
+	rdBit       uint8 = 1 << 0
+	raBit       uint8 = 1 << 7
+	opcodeShift       = 3
+	opcodeWidth       = 0b1111
+	zShift            = 4
+	zWidth            = 0b111
+	rCodeShift        = 0
+	rCodeWidth        = 0b1111
+	headerLen         = 12
 )
 
-func encodeDnsMessage(m DnsMessage) []byte {
+// --------
+// Encoding
+// --------
+
+// e38: nothing imports package main, so lowercase this (and DecodeDnsMessage).
+// EncodeDnsMessage encodes a DNS message into a byte slice.
+func EncodeDnsMessage(m DnsMessage) []byte {
 	var buf []byte
+	// e38: counts come from m.Header, so QDCount/ANCount can disagree with the
+	// slices. Compute them from len(m.Questions) and len(m.Answers).
 	buf = encodeDnsHeader(m.Header, buf)
 	for _, q := range m.Questions {
 		buf = encodeDnsQuestion(q, buf)
@@ -88,14 +100,6 @@ func encodeDnsMessage(m DnsMessage) []byte {
 	return buf
 }
 
-const (
-	qrBit uint8 = 1 << 7
-	aaBit uint8 = 1 << 2
-	tcBit uint8 = 1 << 1
-	rdBit uint8 = 1 << 0
-	raBit uint8 = 1 << 7
-)
-
 func encodeDnsHeader(h DnsHeader, buf []byte) []byte {
 	buf = binary.BigEndian.AppendUint16(buf, h.ID)
 
@@ -103,7 +107,7 @@ func encodeDnsHeader(h DnsHeader, buf []byte) []byte {
 	if h.QR {
 		b |= qrBit
 	}
-	b |= (h.Opcode & OpcodeWidth) << OpcodeShift
+	b |= (h.Opcode & opcodeWidth) << opcodeShift
 	if h.AA {
 		b |= aaBit
 	}
@@ -119,8 +123,8 @@ func encodeDnsHeader(h DnsHeader, buf []byte) []byte {
 	if h.RA {
 		b |= raBit
 	}
-	b |= (h.Z & ZWidth) << ZShift
-	b |= (h.RCode & RCodeWidth) << RCodeShift
+	b |= (h.Z & zWidth) << zShift
+	b |= (h.RCode & rCodeWidth) << rCodeShift
 	buf = append(buf, b)
 
 	buf = binary.BigEndian.AppendUint16(buf, h.QDCount)
@@ -136,9 +140,7 @@ func encodeDnsQuestion(q DnsQuestion, buf []byte) []byte {
 		buf = append(buf, uint8(len(label)))
 		buf = append(buf, []byte(label)...)
 	}
-	if len(q.Name) > 0 {
-		buf = append(buf, 0x00)
-	}
+	buf = append(buf, 0x00)
 	buf = binary.BigEndian.AppendUint16(buf, q.Type)
 	buf = binary.BigEndian.AppendUint16(buf, q.Class)
 	return buf
@@ -147,95 +149,160 @@ func encodeDnsQuestion(q DnsQuestion, buf []byte) []byte {
 func encodeDnsAnswer(ans DnsAnswer, buf []byte) []byte {
 	buf = encodeDnsQuestion(ans.Question, buf)
 	buf = binary.BigEndian.AppendUint32(buf, ans.TTL)
-	buf = binary.BigEndian.AppendUint16(buf, ans.RDLength)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(len(ans.RData)))
 	buf = append(buf, ans.RData...)
 	return buf
 }
 
-// TODO: n1 clean this up
-const headerLen = 12
+// --------
+// Decoding
+// --------
 
-func decodeDnsQuery(buf []byte) (DnsMessage, error) {
-	cur := 0
+// e38: lowercase this too; see the note on EncodeDnsMessage.
+// DecodeDnsMessage decodes a byte slice into a DnsMessage.
+func DecodeDnsMessage(buf []byte) (DnsMessage, error) {
+	reader := dnsReader{msg: buf}
 	msg := DnsMessage{}
-	hdr, err := decodeDnsHeader(buf)
-	if err != nil {
-		return DnsMessage{}, err
-	}
-	msg.Header = hdr
-	cur += headerLen
+	msg.Header = reader.header()
 
-	// todo(me) this need to loop, and decodeDnsQ needs to return bytes read
-	q, err := decodeDnsQuestion(buf[cur:])
-	if err != nil {
-		return DnsMessage{}, err
+	for range msg.Header.QDCount {
+		if reader.bad {
+			break
+		}
+		msg.Questions = append(msg.Questions, reader.question())
 	}
-	msg.Questions = []DnsQuestion{q}
+
+	if reader.bad {
+		return DnsMessage{}, fmt.Errorf("malformed DNS message, len=%d", len(reader.msg))
+	}
 
 	return msg, nil
 }
 
-func decodeDnsHeader(buf []byte) (DnsHeader, error) {
-	if len(buf) < 12 {
-		return DnsHeader{}, fmt.Errorf("expected header to contain at least 12 bytes")
-	}
+type dnsReader struct {
+	msg []byte
+	pos int
+	bad bool
+}
+
+func (r *dnsReader) header() DnsHeader {
 	hdr := DnsHeader{}
 
-	hdr.ID = binary.BigEndian.Uint16(buf)
+	hdr.ID = r.eatUint16()
 
-	var b byte
-	b = buf[2]
+	b := r.eatByte()
 	hdr.QR = b&qrBit != 0
-	hdr.Opcode = (b >> OpcodeShift) & OpcodeWidth
+	hdr.Opcode = (b >> opcodeShift) & opcodeWidth
 	hdr.AA = b&aaBit != 0
 	hdr.TC = b&tcBit != 0
 	hdr.RD = b&rdBit != 0
 
-	b = buf[3]
+	b = r.eatByte()
 	hdr.RA = b&raBit != 0
-	hdr.Z = (b >> ZShift) & ZWidth
-	hdr.RCode = (b >> RCodeShift) & RCodeWidth
+	hdr.Z = (b >> zShift) & zWidth
+	hdr.RCode = (b >> rCodeShift) & rCodeWidth
 
-	buf = buf[4:]
-	hdr.QDCount = binary.BigEndian.Uint16(buf)
-	buf = buf[2:]
-	hdr.ANCount = binary.BigEndian.Uint16(buf)
-	buf = buf[2:]
-	hdr.NSCount = binary.BigEndian.Uint16(buf)
-	buf = buf[2:]
-	hdr.ARCount = binary.BigEndian.Uint16(buf)
+	hdr.QDCount = r.eatUint16()
+	hdr.ANCount = r.eatUint16()
+	hdr.NSCount = r.eatUint16()
+	hdr.ARCount = r.eatUint16()
 
-	return hdr, nil
+	return hdr
 }
 
-func decodeDnsQuestion(buf []byte) (DnsQuestion, error) {
-	cur := 0
-	q := DnsQuestion{}
+func (r *dnsReader) question() DnsQuestion {
+	return DnsQuestion{
+		Name:  r.name(),
+		Type:  r.eatUint16(),
+		Class: r.eatUint16(),
+	}
+}
 
-	for {
-		if cur >= len(buf) {
-			return DnsQuestion{}, fmt.Errorf("malformed DNS question: unterminated name")
-		}
-		if buf[cur] == 0x00 {
-			cur++
+// TODO: (me) move this
+const (
+	maxPointerHops int    = 64
+	ptrHighMask    uint8  = 0xC0
+	ptrLowMask     uint16 = 0x3FFF
+)
+
+func (r *dnsReader) name() []string {
+	var name []string
+	resume := -1
+	hops := 0
+
+	for !r.bad {
+		b := r.peekByte()
+		if b == 0 {
 			break
 		}
-		n := int(buf[cur])
-		cur++
-		if cur+n > len(buf) {
-			return DnsQuestion{}, fmt.Errorf("malformed DNS question: label overruns buffer")
+		// e38: optional: top bits 01 and 10 are reserved, but they pass as long
+		// labels here. Consider setting r.bad for them.
+		if b < ptrHighMask { // label
+			name = append(name, r.label())
+			continue
 		}
-		label := string(buf[cur : cur+n])
-		q.Name = append(q.Name, label)
-		cur += n
+
+		// pointer
+		ptr := r.eatUint16() & ptrLowMask
+		if resume < 0 {
+			resume = r.pos
+		}
+		hops++
+		if hops > maxPointerHops {
+			r.bad = true
+			break
+		}
+		r.pos = int(ptr)
 	}
 
-	if len(buf[cur:]) < 4 {
-		return DnsQuestion{}, fmt.Errorf("malformed DNS question: missing Type/Class")
+	if resume > 0 {
+		r.pos = resume
+	} else {
+		r.eatByte() // consume the null terminator
 	}
-	q.Type = binary.BigEndian.Uint16(buf[cur:])
-	cur += 2
-	q.Class = binary.BigEndian.Uint16(buf[cur:])
 
-	return q, nil
+	return name
+}
+
+func (r *dnsReader) label() string {
+	n := int(r.eatByte())
+	if r.bytesRemaining() < n {
+		r.bad = true
+		return ""
+	}
+	label := string(r.msg[r.pos : r.pos+n])
+	r.pos += n
+	return label
+}
+
+func (r *dnsReader) bytesRemaining() int {
+	return len(r.msg) - r.pos
+}
+
+func (r *dnsReader) peekByte() byte {
+	if r.bytesRemaining() < 1 {
+		r.bad = true
+		return 0x00
+	}
+	return r.msg[r.pos]
+}
+
+func (r *dnsReader) eatByte() byte {
+	if r.bytesRemaining() < 1 {
+		r.bad = true
+		return 0
+	}
+	value := r.msg[r.pos]
+	r.pos++
+	return value
+}
+
+func (r *dnsReader) eatUint16() uint16 {
+	if r.bytesRemaining() < 2 {
+		r.bad = true
+		return 0
+	}
+	value := binary.BigEndian.Uint16(r.msg[r.pos:])
+	r.pos += 2
+	return value
 }

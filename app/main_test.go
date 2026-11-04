@@ -54,6 +54,8 @@ func startServer(t *testing.T) {
 
 func TestSmoke(t *testing.T) {
 	startServer(t)
+	// e38: QDCount=1 but no question bytes follow, so decoding fails. Append a
+	// real question (like the commented-out one below).
 	req := []byte{
 		0x03, 0xA1, // ID
 		0b0_0000_0_0_0,         // QR, Opcode, AA, TC, RD
