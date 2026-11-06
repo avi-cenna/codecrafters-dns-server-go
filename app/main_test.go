@@ -3,7 +3,6 @@
 package main_test
 
 import (
-	"bytes"
 	"errors"
 	"net"
 	"os"
@@ -11,6 +10,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // startServer builds and launches the server for the duration of one test.
@@ -22,30 +24,20 @@ func startServer(t *testing.T) {
 	// Fail fast if something (e.g. a `just run` server) already holds 2053.
 	// Otherwise our server can't bind and every case talks to the stale one.
 	probe, err := net.ListenPacket("udp", "127.0.0.1:2053")
-	if err != nil {
-		t.Fatalf("port 2053 is busy, is another server running? %s", err)
-	}
-	if err := probe.Close(); err != nil {
-		t.Fatalf("Failed to close port probe: %s", err)
-	}
+	require.NoError(t, err, "port 2053 is busy, is another server running?")
+	require.NoError(t, probe.Close(), "Failed to close port probe")
 
 	// t.TempDir is removed by its own cleanup, which runs after ours (LIFO).
 	bin := t.TempDir() + "/dns-server"
 	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go build failed: %s\n%s", err, out)
-	}
+	require.NoError(t, err, "go build failed:\n%s", out)
 
 	server := exec.Command(bin)
 	server.Stdout = os.Stdout
 	server.Stderr = os.Stderr
-	if err := server.Start(); err != nil {
-		t.Fatalf("Server failed to start: %s", err)
-	}
+	require.NoError(t, server.Start(), "Server failed to start")
 	t.Cleanup(func() {
-		if err := server.Process.Kill(); err != nil {
-			t.Errorf("Failed to kill server process: %s", err)
-		}
+		assert.NoError(t, server.Process.Kill(), "Failed to kill server process")
 		// Wait reaps the killed process. Its error is always "signal: killed"
 		// here, so ignore it.
 		_ = server.Wait()
@@ -85,21 +77,15 @@ func TestSmoke(t *testing.T) {
 	//},
 	//}
 	got := exchange(t, req)
-	gotHdr := got[:12]
-	if !bytes.Equal(gotHdr, wantHdr) {
-		t.Errorf("\ngot  % x\nwant % x", gotHdr, wantHdr)
-	}
-	if len(got) <= 12 {
-		t.Error("expected more than 12 bytes in response", got, wantHdr)
-	}
+	// Length first: got[:12] panics on a shorter reply.
+	require.Greater(t, len(got), 12, "expected more than 12 bytes in response")
+	assert.Equal(t, wantHdr, got[:12])
 }
 
 func exchange(t *testing.T, request []byte) []byte {
 	t.Helper() // failures report the caller's line, not a line in here
 	conn, err := net.Dial("udp", "127.0.0.1:2053")
-	if err != nil {
-		t.Fatalf("Error connecting to server: %v", err)
-	}
+	require.NoError(t, err, "Error connecting to server")
 	// A UDP close has nothing useful to report, so its error is ignored.
 	defer func() { _ = conn.Close() }()
 	for range 20 {
@@ -109,23 +95,18 @@ func exchange(t *testing.T, request []byte) []byte {
 		_, err := conn.Write(request)
 		if errors.Is(err, syscall.ECONNREFUSED) {
 			continue
-		} else if err != nil {
-			t.Fatalf("Error writing to server: %v", err)
 		}
+		require.NoError(t, err, "Error writing to server")
 		err = conn.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-		if err != nil {
-			t.Fatalf("Error setting read deadline: %v", err)
-		}
+		require.NoError(t, err, "Error setting read deadline")
 		buf := make([]byte, 512)
 		n, err := conn.Read(buf)
-		if err == nil {
-			return buf[:n]
-		} else if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) {
+		if errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, syscall.ECONNREFUSED) {
 			continue
-		} else {
-			t.Fatalf("Error reading from server: %v", err)
 		}
+		require.NoError(t, err, "Error reading from server")
+		return buf[:n]
 	}
-	t.Fatalf("Server didn't answer")
-	return nil
+	require.FailNow(t, "Server didn't answer")
+	return nil // unreachable, but the compiler can't tell FailNow never returns
 }

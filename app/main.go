@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"log"
 	"net"
@@ -8,9 +9,9 @@ import (
 
 func main() {
 
-	// Note: this is just temporary logic so i can inspect what's going on
-	//experiment()
-	//return
+	resolver := flag.String("resolver", "", "upstream DNS server, ip:port")
+	flag.Parse()
+	fmt.Printf("args=%q -> resolver=%q, leftover=%q\n", "", *resolver, flag.Args())
 
 	udpAddr, err := net.ResolveUDPAddr("udp", "127.0.0.1:2053")
 	if err != nil {
@@ -30,6 +31,10 @@ func main() {
 		}
 	}()
 
+	// TODO: n2 is it safe to reuse this buf?
+	// e38: yes. Each request is fully handled and its reply sent before the
+	// next ReadFromUDP overwrites buf. It would break if a request outlived
+	// the iteration, e.g. go handle(requestMsg): RData aliases buf.
 	buf := make([]byte, 512)
 
 	for {
@@ -39,28 +44,36 @@ func main() {
 			break
 		}
 
-		requestMsg, err := DecodeDnsMessage(buf[:size])
+		requestMsg, err := decodeDnsMessage(buf[:size])
 		if err != nil {
 			fmt.Println("Error parsing request:", err)
 			continue
 		}
 		fmt.Printf("Received %d bytes from %s: %x\n", size, source, buf[:size])
-		fmt.Printf("Received header with id=%d\n", requestMsg.Header.ID)
 
 		if len(requestMsg.Questions) == 0 {
 			fmt.Println("Received empty question list, skipping.")
 			continue
 		}
-		response := buildResponse(requestMsg)
+		var respMsg DnsMessage
+		if *resolver == "" {
+			respMsg = buildDummyResponse(requestMsg)
+		} else {
+			respMsg, err = forwardDnsMessage(requestMsg, *resolver)
+			if err != nil {
+				fmt.Println("Error forwarding request:", err)
+				continue
+			}
+		}
 
-		_, err = udpConn.WriteToUDP(response, source)
+		_, err = udpConn.WriteToUDP(encodeDnsMessage(respMsg), source)
 		if err != nil {
 			fmt.Println("Failed to send response:", err)
 		}
 	}
 }
 
-func buildResponse(req DnsMessage) []byte {
+func buildDummyResponse(req DnsMessage) DnsMessage {
 	var answers []DnsAnswer
 	questions := req.Questions
 	for _, q := range questions {
@@ -88,5 +101,5 @@ func buildResponse(req DnsMessage) []byte {
 		respMsg.Header.RCode = 4
 	}
 
-	return EncodeDnsMessage(respMsg)
+	return respMsg
 }

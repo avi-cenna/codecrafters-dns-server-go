@@ -1,12 +1,12 @@
 package main
 
 import (
-	"bytes"
-	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// TODO: n2 add an answer section here
 func Test_encodeDnsMessage(t *testing.T) {
 	tests := []struct {
 		name string
@@ -33,25 +33,41 @@ func Test_encodeDnsMessage(t *testing.T) {
 					Type:  1,
 					Class: 1,
 				}},
+				Answers: []DnsAnswer{{
+					Question: DnsQuestion{
+						Name:  []string{"foo", "io"},
+						Type:  1,
+						Class: 1,
+					},
+					TTL:   60,
+					RData: []byte{8, 8, 8, 8},
+				}},
 			},
 			[]byte{
 				0x04, 0xD2, // ID
 				0b0_0011_0_0_1,         // QR, Opcode, AA, TC, RD
 				0b0_010_0011,           // RA, Z, RCode
 				0, 1, 0, 1, 0, 2, 0, 3, // QDCount, ANCount, NSCount, ARCount
+				// Question
 				0x03, 'f', 'o', 'o', // Label
 				0x02, 'i', 'o', // Label
 				0x00,       // Null term
 				0, 1, 0, 1, // Type, Class
+				// Answer
+				0x03, 'f', 'o', 'o', // Label
+				0x02, 'i', 'o', // Label
+				0x00,       // Null term
+				0, 1, 0, 1, // Type, Class
+				0, 0, 0, 60, // TTL
+				0, 4, // RDLength
+				8, 8, 8, 8, // RData
 			},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := EncodeDnsMessage(tt.msg)
-			if !bytes.Equal(got, tt.want) {
-				t.Errorf("encodeDnsMessage()\ngot  % x\nwant % x", got, tt.want)
-			}
+			got := encodeDnsMessage(tt.msg)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -117,16 +133,13 @@ func Test_decodeDnsQuery(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := DecodeDnsMessage(tt.buf)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("decodeDnsQuery() error = %v, wantErr %v", err, tt.wantErr)
-			}
+			got, err := decodeDnsMessage(tt.buf)
 			if tt.wantErr {
+				require.Error(t, err)
 				return // never compare a partial result
 			}
-			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("decodeDnsQuery()\ngot  %+v\nwant %+v", got, tt.want)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -141,9 +154,8 @@ func Test_decodeDnsQuery_truncated(t *testing.T) {
 	for i := range valid {
 		// valid[:i:i] caps capacity at i, so a reslice past the prefix panics
 		// instead of silently reading the bytes that follow it in valid.
-		if _, err := DecodeDnsMessage(valid[:i:i]); err == nil {
-			t.Errorf("decodeDnsQuery(valid[:%d]) error = nil, want an error", i)
-		}
+		_, err := decodeDnsMessage(valid[:i:i])
+		assert.Errorf(t, err, "decodeDnsQuery(valid[:%d])", i)
 	}
 }
 

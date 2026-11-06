@@ -4,8 +4,13 @@ package learning
 
 import (
 	"encoding/binary"
+	"flag"
 	"fmt"
+	"io"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A 2-bit code: one of four values. Go has no enum keyword; the idiom is a
@@ -42,9 +47,11 @@ func TestExplorePackCodeAndU6(t *testing.T) {
 	gotV := packed & 0b11_1111
 	fmt.Printf("code=%d v=%d\n", gotCode, gotV)
 
-	if packed != 0b10_101010 || gotCode != CodeC || gotV != 42 {
-		t.Fatalf("packed = %08b, code = %d, v = %d", packed, gotCode, gotV)
-	}
+	// assert.Equal compares types too: an untyped 42 becomes int, which never
+	// equals a uint8, so the expected values are converted explicitly.
+	assert.Equal(t, uint8(0b10_101010), packed)
+	assert.Equal(t, CodeC, gotCode)
+	assert.Equal(t, uint8(42), gotV)
 }
 
 // A field in the middle of a byte: the same shift-and-mask, with a nonzero offset.
@@ -55,9 +62,8 @@ func TestExploreMidByteField(t *testing.T) {
 	fmt.Printf("packed = %08b\n", packed)
 
 	got := packed >> 4 & 0b111 // shift down, then mask to width
-	if packed != 0b0101_0000 || got != v {
-		t.Fatalf("packed = %08b, got = %03b", packed, got)
-	}
+	assert.Equal(t, uint8(0b0101_0000), packed)
+	assert.Equal(t, v, got)
 }
 
 // Multi-byte integers: byte order matters once a value spans more than one byte.
@@ -78,7 +84,33 @@ func TestExploreByteOrder(t *testing.T) {
 	pkt := binary.BigEndian.AppendUint16(nil, id)
 	fmt.Printf("appended:      % x\n", pkt)
 
-	if big[0] != 0x04 || big[1] != 0xd2 {
-		t.Fatalf("big = % x", big)
+	assert.Equal(t, []byte{0x04, 0xd2}, big)
+}
+
+// Command-line flags with the std flag package. In main you'd declare the flag on
+// the global set and call flag.Parse(), which reads os.Args[1:]:
+//
+//	resolver := flag.String("resolver", "", "upstream DNS server, ip:port")
+//	flag.Parse()
+//
+// A test can't use the global set (go test owns it and has already parsed
+// its own -test.* flags), so build a private FlagSet and hand it the args.
+func TestExploreFlags(t *testing.T) {
+	for _, args := range [][]string{
+		{"--resolver", "8.8.8.8:53"},
+		{"-resolver=8.8.8.8:53"}, // one or two dashes, space or '=': all the same
+		{},                       // flag absent: you get the default
+	} {
+		fs := flag.NewFlagSet("dns-server", flag.ContinueOnError)
+		// String returns a *string that Parse fills in later.
+		resolver := fs.String("resolver", "", "upstream DNS server, ip:port")
+		require.NoError(t, fs.Parse(args), "Parse(%q)", args)
+		fmt.Printf("args=%q -> resolver=%q, leftover=%q\n", args, *resolver, fs.Args())
 	}
+
+	// An unknown flag is an error. With ContinueOnError Parse returns it; the
+	// global set uses ExitOnError, so the program prints usage and exits 2.
+	fs := flag.NewFlagSet("dns-server", flag.ContinueOnError)
+	fs.SetOutput(io.Discard) // silence the usage text Parse prints on error
+	assert.Error(t, fs.Parse([]string{"--nope"}), "want an error for an unknown flag")
 }
