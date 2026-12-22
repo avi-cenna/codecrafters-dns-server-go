@@ -46,13 +46,15 @@ func startServer(t *testing.T) {
 
 func TestSmoke(t *testing.T) {
 	startServer(t)
-	// e38: QDCount=1 but no question bytes follow, so decoding fails. Append a
-	// real question (like the commented-out one below).
 	req := []byte{
 		0x03, 0xA1, // ID
 		0b0_0000_0_0_0,         // QR, Opcode, AA, TC, RD
 		0b0_000_0000,           // RA, Z, RCode
 		0, 1, 0, 0, 0, 0, 0, 0, // QDCount, ANCount, NSCount, ARCount
+		12, 'c', 'o', 'd', 'e', 'c', 'r', 'a', 'f', 't', 'e', 'r', 's', // Label
+		2, 'i', 'o', // Label
+		0x00,       // Null term
+		0, 1, 0, 1, // Type, Class
 	}
 	wantHdr := []byte{
 		0x03, 0xA1, // ID
@@ -60,22 +62,6 @@ func TestSmoke(t *testing.T) {
 		0b0_000_0000,           // RA, Z, RCode
 		0, 1, 0, 1, 0, 0, 0, 0, // QDCount, ANCount, NSCount, ARCount
 	}
-	//[]byte{
-	//Question
-	//12, 'c', 'o', 'd', 'e', 'c', 'r', 'a', 'f', 't', 'e', 'r', 's', // Label
-	//2, 'i', 'o', // Label
-	//0x00,       // Null term
-	//0, 1, 0, 1, // Type, Class
-	//Answer
-	//12, 'c', 'o', 'd', 'e', 'c', 'r', 'a', 'f', 't', 'e', 'r', 's', // Label
-	//2, 'i', 'o', // Label
-	//0x00,       // Null term
-	//0, 1, 0, 1, // Type, Class
-	//0, 0, 0, 60, 0, 4, // TTL, RDLength
-	//0x08, 0x08, 0x08, 0x08, // RData
-	//},
-	//},
-	//}
 	got := exchange(t, req)
 	// Length first: got[:12] panics on a shorter reply.
 	require.Greater(t, len(got), 12, "expected more than 12 bytes in response")

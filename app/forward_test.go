@@ -10,15 +10,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestForwardDnsMessage_youtube(t *testing.T) {
-	req := DnsMessage{
-		Header: DnsHeader{
+func TestForwardDNSMessage_youtube(t *testing.T) {
+	req := DNSMessage{
+		Header: DNSHeader{
 			ID:      123,
 			QR:      false,
 			RD:      true,
 			QDCount: 1,
 		},
-		Questions: []DnsQuestion{
+		Questions: []DNSQuestion{
 			{
 				Name:  []string{"github", "com"},
 				Type:  1, // type A
@@ -32,7 +32,7 @@ func TestForwardDnsMessage_youtube(t *testing.T) {
 		},
 	}
 
-	resp, err := forwardDnsMessage(req, "8.8.8.8:53")
+	resp, err := forwardDNSMessage(req, "8.8.8.8:53")
 	require.NoError(t, err)
 	t.Logf("resp = %+v", resp)
 

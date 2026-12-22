@@ -1,36 +1,37 @@
-[![progress-banner](https://backend.codecrafters.io/progress/dns-server/512aad15-59c2-46b0-981d-22dd1085dd88)](https://app.codecrafters.io/users/codecrafters-bot?r=2qF)
+[![progress-banner](https://backend.codecrafters.io/progress/dns-server/512aad15-59c2-46b0-981d-22dd1085dd88)](https://app.codecrafters.io/users/avi-cenna?r=2qF)
 
-This is a starting point for Go solutions to the
-["Build Your Own DNS server" Challenge](https://app.codecrafters.io/courses/dns-server/overview).
 
-In this challenge, you'll build a DNS server that's capable of parsing and
-creating DNS packets, responding to DNS queries, handling various record types
-and doing recursive resolve. Along the way we'll learn about the DNS protocol,
-DNS packet format, root servers, authoritative servers, forwarding servers,
-various record types (A, AAAA, CNAME, etc) and more.
+This repo is a small forwarding DNS server in Go, built as a learning project through CodeCrafters.
 
-**Note**: If you're viewing this repo on GitHub, head over to
-[codecrafters.io](https://codecrafters.io) to try the challenge.
+## Features
 
-# Passing the first stage
+- Parsing and encoding DNS headers, questions, and answers
+- Decoding compressed names, with a hop limit so pointer loops can't hang the server
+- Forwarding queries to an upstream resolver over UDP, with a timeout and retries
+- Splitting multi-question queries into one upstream query each, then merging the replies
+- Without a resolver, every question is answered with a placeholder A record (`8.8.8.8`)
 
-The entry point for your `your_program.sh` implementation is in `app/main.go`.
-Study and uncomment the relevant code, and push your changes to pass the first
-stage:
+## How it's built
+
+- The wire format is encoded and decoded by hand, using only the standard library.
+- The decoder is a small reader with a sticky error flag: any out-of-bounds read marks the message as bad, and that's checked once at the end instead of after every field.
+- Testing: unit tests for the codec, placeholder responses, and split/merge logic, plus a black-box smoke test that drives the real binary over UDP.
+- Known limits: UDP only, one request at a time, no caching, and authority and additional records are dropped.
+- Only A records are fully supported. Records whose data contains a domain name, like CNAME, may come back malformed.
+
+## Running it
 
 ```sh
-git commit -am "pass 1st stage" # any msg
-git push origin master
+go run ./app --resolver 8.8.8.8:53
+dig @127.0.0.1 -p 2053 github.com
 ```
 
-Time to move on to the next stage!
+Run the unit tests with `go test ./...`, the smoke test with `just blackbox-test`, and the test that queries 8.8.8.8 with `go test -tags intg ./app`.
 
-# Stage 2 & beyond
+## What I learned
 
-Note: This section is for stages 2 and beyond.
+The most challenging part of this project was the bit-level parsing and encoding. I also got a better understanding of how DNS servers and UDP networking work under the hood.
 
-1. Ensure you have `go (1.25)` installed locally
-1. Run `./your_program.sh` to run your program, which is implemented in
-   `app/main.go`.
-1. Commit your changes and run `git push origin master` to submit your solution
-   to CodeCrafters. Test output will be streamed to your terminal.
+## AI usage
+
+I designed and wrote the server logic by hand. I used Claude for code review and most of the tests.

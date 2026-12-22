@@ -10,23 +10,17 @@ import (
 
 const maxRetries = 3
 
-// forwardDnsMessage forwards the DNS message to an external server. It splits multiple
+// forwardDNSMessage forwards the DNS message to an external server. It splits multiple
 // questions into separate packets, and then merges responses together,
 // per CodeCrafters requirements.
-func forwardDnsMessage(msg DnsMessage, address string) (DnsMessage, error) {
-	conn, err := net.Dial("udp", address)
-	if err != nil {
-		return DnsMessage{}, err
-	}
-	defer func() { _ = conn.Close() }()
-
-	var responses []DnsMessage
+func forwardDNSMessage(msg DNSMessage, address string) (DNSMessage, error) {
+	var responses []DNSMessage
 
 	for _, m := range splitMessage(msg) {
-		encodedRequest := encodeDnsMessage(m)
-		resp1, err := forwardSplitPkt(conn, encodedRequest)
+		datagram := encodeDNSMessage(m)
+		resp1, err := forwardSplitPkt(datagram, address)
 		if err != nil {
-			return DnsMessage{}, err
+			return DNSMessage{}, err
 		}
 		responses = append(responses, resp1)
 	}
@@ -34,48 +28,54 @@ func forwardDnsMessage(msg DnsMessage, address string) (DnsMessage, error) {
 	return mergeMessages(responses), nil
 }
 
-// forwardSplitPkt forward exactly one question to the external resolver
-func forwardSplitPkt(conn net.Conn, pkt []byte) (DnsMessage, error) {
+// forwardSplitPkt forwards exactly one question to the external resolver
+func forwardSplitPkt(pkt []byte, address string) (DNSMessage, error) {
+	conn, err := net.Dial("udp", address)
+	if err != nil {
+		return DNSMessage{}, err
+	}
+	defer func() { _ = conn.Close() }()
+
 	for range maxRetries {
 		_, err := conn.Write(pkt)
 		if err != nil {
-			return DnsMessage{}, err
+			return DNSMessage{}, err
 		}
 		err = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
 		if err != nil {
-			return DnsMessage{}, err
+			return DNSMessage{}, err
 		}
 		buf := make([]byte, 512)
 		n, err := conn.Read(buf)
-		if err == nil {
-			return decodeDnsMessage(buf[:n])
-		} else if errors.Is(err, os.ErrDeadlineExceeded) {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
 			continue
-		} else {
-			break
 		}
+		if err != nil {
+			return DNSMessage{}, err
+		}
+		return decodeDNSMessage(buf[:n])
 	}
 
-	return DnsMessage{}, fmt.Errorf("no reply after %d tries", maxRetries)
+	return DNSMessage{}, fmt.Errorf("no reply after %d tries", maxRetries)
 }
 
-func splitMessage(msg DnsMessage) []DnsMessage {
-	var result []DnsMessage
+func splitMessage(msg DNSMessage) []DNSMessage {
+	var result []DNSMessage
 	for _, q := range msg.Questions {
-		split := DnsMessage{
+		split := DNSMessage{
 			Header:    msg.Header,
-			Questions: []DnsQuestion{q},
+			Questions: []DNSQuestion{q},
 		}
 		result = append(result, split)
 	}
 	return result
 }
 
-func mergeMessages(messages []DnsMessage) DnsMessage {
+func mergeMessages(messages []DNSMessage) DNSMessage {
 	if len(messages) == 0 {
-		return DnsMessage{}
+		return DNSMessage{}
 	}
-	var result DnsMessage
+	var result DNSMessage
 	result.Header = messages[0].Header
 	for _, msg := range messages {
 		if msg.Header.RCode != 0 {

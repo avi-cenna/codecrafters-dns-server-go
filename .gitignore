@@ -18,3 +18,5 @@
 # Temp
 **/*tmp*
 **/*temp*
+
+.DS_Store
